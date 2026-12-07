@@ -11,7 +11,7 @@ from typing import Any
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 # Use this script to generate simulated Kraken data from SITL telemetry.
-# Configure the simulated emitter and base frequency below.
+# Configure the simulated emitter location on line 32 and 33
 
 from loggers.kraken_logger import (  # noqa: E402
     SPECTRUM_BIN_COUNT,
