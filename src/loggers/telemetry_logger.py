@@ -20,9 +20,6 @@ STATE_POLL_HZ = 2.0 #How often to check state file
 M_TO_FT = 3.280839895
 MS_TO_FTS = 3.280839895
 
-START_STRUCT = time.localtime()
-RUN_ID    = time.strftime("%Y%m%d_%H%M%S", START_STRUCT)
-
 BASE_DIR = Path(__file__).resolve().parents[2]
 LOG_DIR  = BASE_DIR / "logs" / "telemetry"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -86,6 +83,7 @@ async def main():
     logging_enabled = False
     f = None
     out_file = None
+    session_run_id = None
     last_state_check = 0.0
     seq = 0
     
@@ -106,8 +104,8 @@ async def main():
                 should_log = state.get("logging_enabled", False) #Because we had a system where we sent a command to start logging
 
                 if should_log and not logging_enabled: #Starts a new logging session 
-                    session_ts = time.strftime("%Y%m%d_%H%M%S")
-                    out_file = LOG_DIR / f"telemetry_{RUN_ID}_{session_ts}.jsonl"
+                    session_run_id = time.strftime("%Y-%m-%d_%HH%MM%SS")
+                    out_file = LOG_DIR / f"telemetry_{session_run_id}.jsonl"
                     f = open(out_file, "a", encoding="utf-8")
                     update_state("telemetry_log", str(out_file))
                     logging_enabled = True #Set to true so that logging starts
@@ -137,7 +135,7 @@ async def main():
 
                 record = {
                     "t_rx_ms": t_rx_ms,
-                    "run_id": RUN_ID,
+                    "run_id": session_run_id,
                     "seq": seq,
                     "pitch_deg": round(att.pitch_deg, 4) if att is not None else None,
                     "yaw_deg": round(att.yaw_deg, 4)   if att is not None else None,

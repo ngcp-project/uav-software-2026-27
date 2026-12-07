@@ -5,9 +5,9 @@
   "last_sender_sysid": null,
   "last_sender_compid": null,
   "autonomy_command": false,
-  "kraken_log": "/home/lensaki/Projects/ngcp-uav-software/logs/kraken/doa_20260801_144502.jsonl",
-  "telemetry_log": "/home/lensaki/Projects/ngcp-uav-software/logs/telemetry/telemetry_20260801_144501_20260801_144502.jsonl",
-  "fusion_log": "/home/lensaki/Projects/ngcp-uav-software/logs/fusion/fusion_20260801_144502.jsonl",
+  "kraken_log": "/home/lensaki/projects/uav-software-2026-27/logs/kraken/sim_doa_2026-12-06_20H27M01S.jsonl",
+  "telemetry_log": "/home/lensaki/projects/uav-software-2026-27/logs/telemetry/telemetry_2026-12-06_20H24M11S.jsonl",
+  "fusion_log": "/home/lensaki/projects/uav-software-2026-27/logs/fusion/fusion_sim_2026-12-06_20H25M44S.jsonl",
   "controller_status": {
     "fc_mode": "MANUAL",
     "autonomy_active": false,

@@ -1,56 +1,62 @@
 #!/usr/bin/env python3
-import time
 import json
 import math
+import os
 import random
-from pathlib import Path
 import sys
+import time
+from pathlib import Path
+from typing import Any
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
-from state.mission_state_utils import update_state, load_state
+# Use this script to generate simulated Kraken data from SITL telemetry.
+# Configure the simulated emitter and base frequency below.
 
-#This script simulates Kraken DOA data for testing purposes, writing it to a JSON Lines file. 
-# I lowk had claude write a lot of this but it's meant to simulate realistic Kraken DOA data for testing purposes
-# We didn't really need it last year because simulations we just used coordinates that were "calculated" but for triangulation simulations using/updating this file may be a good starting point
+from loggers.kraken_logger import (  # noqa: E402
+    SPECTRUM_BIN_COUNT,
+    calculate_spectrum_metrics,
+    update_temporal_metrics,
+)
+from state.mission_state_utils import load_state, update_state  # noqa: E402
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 LOG_DIR = BASE_DIR / "logs" / "kraken"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 
-RUN_ID = time.strftime("%Y%m%d_%H%M%S")
-OUT_FILE = LOG_DIR / f"doa_{RUN_ID}.jsonl"
+RUN_ID = time.strftime("%Y-%m-%d_%HH%MM%SS")
+OUT_FILE = LOG_DIR / f"sim_doa_{RUN_ID}.jsonl"
 
-OUT_FILE.touch(exist_ok=True)
-
-update_state("kraken_log", str(OUT_FILE))
-
-# SITL home area
-HOME_LAT = -35.35251
-HOME_LON = 149.15863
-
-# Simulated RF emitter location near SITL home
-# Change these if you want the target somewhere else
-EMITTER_LAT = -35.35180 
+# Simulated RF emitter location.
+EMITTER_LAT = -35.35180
 EMITTER_LON = 149.16020
 
-# Confidence / noise behavior
-BASE_NOISE_STD_DEG = 4.0
-LOW_CONF_NOISE_STD_DEG = 15.0
-DROPOUT_PROB = 0.08          # 8% chance of a bad read
-MEDIUM_CONF_PROB = 0.20      # 20% chance of medium-quality read
-
-POLL_INTERVAL = 0.05         # how often to check telemetry file for new lines
+BASE_FREQUENCY_HZ = 416_588_000
+POOR_READ_PROB = 0.08
+MEDIUM_READ_PROB = 0.20
+POLL_INTERVAL = 0.05
+SAVE_SPECTRUM = os.environ.get("KRAKEN_SAVE_SPECTRUM", "0").lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 
 
 def wrap_angle_360(angle_deg: float) -> float:
     return angle_deg % 360.0
 
-def wrap_angle_180(angle_deg: float) -> float:
-    return ((angle_deg + 180.0) % 360.0) - 180.0
 
-def bearing_deg(lat1, lon1, lat2, lon2) -> float:
+def finite_float(value: object) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     lat1_rad = math.radians(lat1)
     lat2_rad = math.radians(lat2)
     dlon_rad = math.radians(lon2 - lon1)
@@ -60,155 +66,202 @@ def bearing_deg(lat1, lon1, lat2, lon2) -> float:
         math.cos(lat1_rad) * math.sin(lat2_rad)
         - math.sin(lat1_rad) * math.cos(lat2_rad) * math.cos(dlon_rad)
     )
+    return wrap_angle_360(math.degrees(math.atan2(x, y)))
 
-    brng = math.degrees(math.atan2(x, y))
-    return wrap_angle_360(brng)
 
-def distance_m_approx(lat1, lon1, lat2, lon2) -> float:
-    mean_lat_rad = math.radians((lat1 + lat2) / 2.0)
-    dlat_m = (lat2 - lat1) * 111320.0
-    dlon_m = (lon2 - lon1) * 111320.0 * math.cos(mean_lat_rad)
-    return math.sqrt(dlat_m**2 + dlon_m**2)
+def make_spectrum(doa_deg: float, quality: str) -> tuple[float, list[float]]:
+    if quality == "good":
+        peak_strength = random.uniform(8.0, 16.0)
+        peak_width_deg = random.uniform(2.5, 5.0)
+        noise_level = 0.08
+        secondary_peaks: list[tuple[float, float, float]] = []
+    elif quality == "medium":
+        peak_strength = random.uniform(3.0, 8.0)
+        peak_width_deg = random.uniform(5.0, 12.0)
+        noise_level = 0.18
+        secondary_peaks = []
+    else:
+        peak_strength = random.uniform(2.0, 6.0)
+        peak_width_deg = random.uniform(10.0, 20.0)
+        noise_level = 0.35
+        secondary_peaks = [
+            (
+                random.uniform(0.0, 360.0),
+                random.uniform(1.0, peak_strength),
+                random.uniform(4.0, 20.0),
+            )
+        ]
 
-def compute_confidence(angle_error_deg: float, distance_m: float, moving: bool) -> float:
-    """
-    Build a somewhat realistic confidence model:
-    - confidence drops if angular error is large
-    - confidence drops a bit if aircraft is barely moving
-    - confidence drops a bit with distance
-    """
-    # angular error contribution
-    angle_term = max(0.0, 1.0 - (abs(angle_error_deg) / 45.0))
+    peak_unit_angle = wrap_angle_360(90.0 - doa_deg)
+    powers: list[float] = []
+    for bin_index in range(SPECTRUM_BIN_COUNT):
+        distance = abs(bin_index - peak_unit_angle) % 360.0
+        distance = min(distance, 360.0 - distance)
+        primary_peak = peak_strength * math.exp(
+            -0.5 * (distance / peak_width_deg) ** 2
+        )
 
-    # distance contribution
-    # strong nearby, lower farther away
-    distance_term = max(0.0, 1.0 - (distance_m / 2000.0))
+        secondary_power = 0.0
+        for angle, strength, width in secondary_peaks:
+            secondary_distance = abs(bin_index - angle) % 360.0
+            secondary_distance = min(secondary_distance, 360.0 - secondary_distance)
+            secondary_power += strength * math.exp(
+                -0.5 * (secondary_distance / width) ** 2
+            )
 
-    # motion contribution
-    motion_term = 1.0 if moving else 0.55
+        powers.append(
+            max(
+                1.0
+                + primary_peak
+                + secondary_power
+                + random.uniform(0.0, noise_level),
+                1e-9,
+            )
+        )
 
-    conf = 0.15 + 0.55 * angle_term + 0.20 * distance_term + 0.10 * motion_term
-    return max(0.0, min(1.0, conf))
+    maximum_power = max(powers)
+    papr_db = 10.0 * math.log10(maximum_power / (sum(powers) / len(powers)))
+    spectrum_db = [
+        10.0 * math.log10(max(power, 1e-12) / maximum_power)
+        for power in powers
+    ]
+    minimum_db = min(spectrum_db)
+    spectrum = [round(value - minimum_db, 2) for value in spectrum_db]
+    return round(papr_db, 6), spectrum
+
+
+def build_record(telem: dict[str, Any], seq: int) -> dict[str, Any] | None:
+    telemetry_time_ms = finite_float(telem.get("t_rx_ms"))
+    aircraft_lat = finite_float(telem.get("lat_deg"))
+    aircraft_lon = finite_float(telem.get("lon_deg"))
+
+    if (
+        telemetry_time_ms is None
+        or aircraft_lat is None
+        or aircraft_lon is None
+        or not -90.0 <= aircraft_lat <= 90.0
+        or not -180.0 <= aircraft_lon <= 180.0
+    ):
+        return None
+
+    t_rx_ms = int(telemetry_time_ms)
+    yaw_deg = finite_float(telem.get("yaw_deg"))
+
+    true_doa = bearing_deg(
+        aircraft_lat,
+        aircraft_lon,
+        EMITTER_LAT,
+        EMITTER_LON,
+    )
+
+    read_roll = random.random()
+    if read_roll < POOR_READ_PROB:
+        quality = "poor"
+        noise_std_deg = 35.0
+    elif read_roll < POOR_READ_PROB + MEDIUM_READ_PROB:
+        quality = "medium"
+        noise_std_deg = 15.0
+    else:
+        quality = "good"
+        noise_std_deg = 4.0
+
+    doa_deg = wrap_angle_360(true_doa + random.gauss(0.0, noise_std_deg))
+    doa_papr_db, spectrum = make_spectrum(doa_deg, quality)
+
+    gps_heading_deg = wrap_angle_360(yaw_deg) if yaw_deg is not None else None
+    compass_heading_deg = (
+        wrap_angle_360(gps_heading_deg + random.uniform(-1.0, 1.0))
+        if gps_heading_deg is not None
+        else None
+    )
+    record: dict[str, Any] = {
+        "t_rx_ms": t_rx_ms,
+        "source_timestamp_ms": t_rx_ms,
+        "run_id": RUN_ID,
+        "seq": seq,
+        "vfo_index": 0,
+        "raw_field_count": 17 + SPECTRUM_BIN_COUNT,
+        "doa_angle_convention": "compass",
+        "spectrum_angle_convention": "unit_circle",
+        "doa_deg": round(doa_deg, 4),
+        "doa_papr_db": doa_papr_db,
+        "rssi_power_db": round(-random.uniform(12.0, 55.0), 2),
+        "frequency_hz": BASE_FREQUENCY_HZ,
+        "antenna_array_arrangement": "UCA",
+        "latency_ms": round(random.uniform(60.0, 180.0), 2),
+        "station_id": "SIM_KRAKEN",
+        "lat_deg": round(aircraft_lat, 7),
+        "lon_deg": round(aircraft_lon, 7),
+        "gps_heading_deg": round(gps_heading_deg, 4) if gps_heading_deg is not None else None,
+        "compass_heading_deg": (
+            round(compass_heading_deg, 4) if compass_heading_deg is not None else None
+        ),
+        "heading_sensor": "GPS",
+        **calculate_spectrum_metrics(spectrum),
+    }
+
+    if SAVE_SPECTRUM:
+        record["doa_spectrum"] = spectrum
+
+    return update_temporal_metrics(record)
+
 
 def get_telemetry_log_path() -> Path | None:
-    state = load_state()
-    path_str = state.get("telemetry_log")
-    if not path_str:
-        return None
-    return Path(path_str)
+    path_str = load_state().get("telemetry_log")
+    return Path(path_str) if path_str else None
 
-def parse_json_line(line: str):
+
+def parse_json_line(line: str) -> dict[str, Any] | None:
     try:
-        return json.loads(line)
+        record = json.loads(line)
     except json.JSONDecodeError:
         return None
+    return record if isinstance(record, dict) else None
 
-#Main Loop
-def main():
+
+def main() -> None:
     print(f"Writing simulated Kraken log to: {OUT_FILE}")
     print("Waiting for telemetry log path in mission_state.json ...")
 
-    telemetry_file = None
-    telem_fp = None
+    telemetry_file: Path | None = None
+    seq = 0
 
-    with open(OUT_FILE, "a") as out_f:
-        seq = 0
+    with open(OUT_FILE, "a", encoding="utf-8") as out_file:
+        update_state("kraken_log", str(OUT_FILE))
 
-        while True:
-            # Get telemetry log path from state if we do not have one yet
-            if telemetry_file is None:
-                telemetry_file = get_telemetry_log_path()
-                if telemetry_file is None or not telemetry_file.exists():
-                    time.sleep(POLL_INTERVAL)
-                    continue
-
-                print(f"Following telemetry file: {telemetry_file}")
-                telem_fp = open(telemetry_file, "r")
-                telem_fp.seek(0, 2)  # jump to end so we only process new samples
-
-            line = telem_fp.readline()
-
-            if not line:
+        while telemetry_file is None or not telemetry_file.exists():
+            telemetry_file = get_telemetry_log_path()
+            if telemetry_file is None or not telemetry_file.exists():
                 time.sleep(POLL_INTERVAL)
                 continue
 
-            telem = parse_json_line(line)
-            if telem is None:
-                continue
+        print(f"Following telemetry file: {telemetry_file}")
 
-            # Pull aircraft position from real telemetry
-            aircraft_lat = telem.get("lat_deg", HOME_LAT)
-            aircraft_lon = telem.get("lon_deg", HOME_LON)
-            ground_speed_ft_s = telem.get("ground_speed_ft_s", 0.0)
+        with open(telemetry_file, "r", encoding="utf-8") as telemetry_fp:
+            telemetry_fp.seek(0, 2)
 
-            # IMPORTANT:
-            # reuse the exact telemetry timestamp for fusion alignment
-            t_rx_ms = telem.get("t_rx_ms", int(time.time() * 1000))
+            while True:
+                line = telemetry_fp.readline()
+                if not line:
+                    time.sleep(POLL_INTERVAL)
+                    continue
 
-            # True bearing from aircraft to emitter
-            true_doa = bearing_deg(
-                aircraft_lat,
-                aircraft_lon,
-                EMITTER_LAT,
-                EMITTER_LON
-            )
+                telem = parse_json_line(line)
+                if telem is None:
+                    continue
 
-            # Simulate read quality
-            r = random.random()
-            if r < DROPOUT_PROB:
-                # bad read / fluke
-                noisy_doa = wrap_angle_360(true_doa + random.gauss(0.0, 35.0))
-                confidence = random.uniform(0.02, 0.20)
-            elif r < DROPOUT_PROB + MEDIUM_CONF_PROB:
-                # medium read
-                noise = random.gauss(0.0, LOW_CONF_NOISE_STD_DEG)
-                noisy_doa = wrap_angle_360(true_doa + noise)
-                distance_m = distance_m_approx(
-                    aircraft_lat, aircraft_lon, EMITTER_LAT, EMITTER_LON
-                )
-                confidence = compute_confidence(
-                    angle_error_deg=wrap_angle_180(noisy_doa - true_doa),
-                    distance_m=distance_m,
-                    moving=ground_speed_ft_s > 3.0
-                )
-                confidence *= random.uniform(0.55, 0.80)
-            else:
-                # good read
-                noise = random.gauss(0.0, BASE_NOISE_STD_DEG)
-                noisy_doa = wrap_angle_360(true_doa + noise)
-                distance_m = distance_m_approx(
-                    aircraft_lat, aircraft_lon, EMITTER_LAT, EMITTER_LON
-                )
-                confidence = compute_confidence(
-                    angle_error_deg=wrap_angle_180(noisy_doa - true_doa),
-                    distance_m=distance_m,
-                    moving=ground_speed_ft_s > 3.0
-                )
-                confidence *= random.uniform(0.90, 1.00)
+                record = build_record(telem, seq)
+                if record is None:
+                    print(
+                        "Skipping telemetry sample with invalid timestamp or GPS coordinates: "
+                        f"seq={telem.get('seq')}"
+                    )
+                    continue
 
-            record = {
-                "t_rx_ms": t_rx_ms,                  # EXACT match to telemetry sample
-                "run_id": RUN_ID,
-                "seq": seq,
-                "kraken_counter": t_rx_ms,          # can be same if you want
-                "doa_deg": round(noisy_doa, 4),
-                "confidence_0_1": round(max(0.0, min(1.0, confidence)), 4),
+                out_file.write(json.dumps(record, allow_nan=False) + "\n")
+                out_file.flush()
+                seq += 1
 
-                # optional metadata
-                "lat_deg": round(aircraft_lat, 7),
-                "lon_deg": round(aircraft_lon, 7),
-                "gps_heading_deg": round(telem.get("yaw_deg", 0.0), 4),
-
-                # debug / truth fields for validation
-                "true_doa_deg": round(true_doa, 4),
-                "emitter_lat_deg": EMITTER_LAT,
-                "emitter_lon_deg": EMITTER_LON,
-            }
-
-            out_f.write(json.dumps(record) + "\n")
-            out_f.flush()
-
-            seq += 1
 
 if __name__ == "__main__":
     main()
