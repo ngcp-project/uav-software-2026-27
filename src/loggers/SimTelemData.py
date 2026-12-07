@@ -16,7 +16,7 @@ BASE_DIR   = Path(__file__).resolve().parents[2]
 LOG_DIR    = BASE_DIR / "logs" / "telemetry"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 
-RUN_ID   = time.strftime("%Y%m%d_%H%M%S")
+RUN_ID   = time.strftime("%Y-%m-%d_%HH%MM%SS")
 filepath = LOG_DIR / f"telemetry_{RUN_ID}.jsonl"
 
 update_state("telemetry_log", str(filepath))
@@ -31,7 +31,7 @@ with open(filepath, "a") as f:
         
         record = {
             "t_rx_ms":          int(time.time() * 1000),
-            "run_id":           "SIM_TEST",
+            "run_id":           RUN_ID,
             "seq":              seq,
             "pitch_deg":        round(random.uniform(-10, 10), 4),
             "yaw_deg":          round(random.uniform(0, 359), 4),

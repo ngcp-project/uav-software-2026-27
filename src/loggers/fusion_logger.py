@@ -62,6 +62,13 @@ def get_doa_papr_db(record: dict) -> float | None:
     return finite_number(value)
 
 
+def get_fusion_run_id(kraken_file: Path) -> str:
+    kraken_stem = kraken_file.stem
+    if kraken_stem.startswith("sim_doa_"):
+        return f"sim_{kraken_stem.removeprefix('sim_doa_')}"
+    return kraken_stem.removeprefix("doa_")
+
+
 def find_nearest(timestamps: list[int], target: int) -> int:
     n = len(timestamps)
     if n == 0:
@@ -296,8 +303,7 @@ def main() -> None:
         # If a new session / if the active session changes, fires once when telemetry_log first changes 
         # Active_session tracks the (kraken_log, telemetry_log) pair being fused
         if session != active_session: #So if it's different v
-            # Extract run_id from the kraken filename, same as the original code.
-            run_id = kraken_file.stem.replace("doa_", "")
+            run_id = get_fusion_run_id(kraken_file)
 
             out_file = FUSION_DIR / f"fusion_{run_id}.jsonl" #Names it the run id 
 

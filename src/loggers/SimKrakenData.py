@@ -15,8 +15,8 @@ BASE_DIR   = Path(__file__).resolve().parents[2]
 LOG_DIR    = BASE_DIR / "logs" / "kraken"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 
-RUN_ID   = time.strftime("%Y%m%d_%H%M%S")
-filepath = LOG_DIR / f"doa_{RUN_ID}.jsonl"
+RUN_ID   = time.strftime("%Y-%m-%d_%HH%MM%SS")
+filepath = LOG_DIR / f"sim_doa_{RUN_ID}.jsonl"
 
 update_state("kraken_log", str(filepath))
 RATE_HZ = 10
@@ -30,7 +30,7 @@ with open(filepath, "a") as f:
         epoch = float(int(time.time() * 1000))
         record = {
             "t_rx_ms":        int(time.time() * 1000),
-            "run_id":         "SIM_TEST",
+            "run_id":         RUN_ID,
             "seq":            seq,
             "kraken_counter": epoch,
             "doa_deg":        float(random.randint(0, 359)),  # Random DOA angle in degrees

@@ -1,0 +1,21 @@
+{
+  "script": "fusion_logger.py",
+  "run_id": "sim_2026-12-06_20H25M44S",
+  "kraken_file": "/home/lensaki/projects/uav-software-2026-27/logs/kraken/sim_doa_2026-12-06_20H25M44S.jsonl",
+  "telemetry_files": [
+    "/home/lensaki/projects/uav-software-2026-27/logs/telemetry/telemetry_2026-12-06_20H24M11S.jsonl"
+  ],
+  "fusion_file": "/home/lensaki/projects/uav-software-2026-27/logs/fusion/fusion_sim_2026-12-06_20H25M44S.jsonl",
+  "fusion_time_ms": 1796617544225,
+  "kraken_records_in": 187,
+  "telemetry_records_in": 648,
+  "fused_records_out": 648,
+  "matched_kraken": 189,
+  "telemetry_only": 459,
+  "usable_for_triangulation": 189,
+  "max_time_diff_ms": 250,
+  "min_doa_papr_db": 0.3,
+  "doa_papr_definition": "Kraken peak-sharpness metric; not calibrated probability",
+  "max_roll_deg": 60.0,
+  "min_ground_speed_ft_s": 0.0
+}

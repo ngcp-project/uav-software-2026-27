@@ -25,8 +25,7 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 LOG_DIR = BASE_DIR / "logs" / "kraken"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 
-START_STRUCT = time.localtime()
-RUN_ID = time.strftime("%Y%m%d_%H%M%S", START_STRUCT)
+RUN_ID = time.strftime("%Y-%m-%d_%HH%MM%SS")
 OUT_FILE = LOG_DIR / f"doa_{RUN_ID}.jsonl"
 
 # Kraken App CSV layout, using zero-based Python indexes.
